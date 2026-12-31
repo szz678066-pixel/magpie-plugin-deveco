@@ -1559,9 +1559,12 @@ export function createPlugin({
         try {
           const access = await accessOf(auth);
           const value = await usageOf(access);
+          const __jwtInfo = decodeJwt(auth.refresh) || {};
+          const __realName = __jwtInfo.isRealName === true || __jwtInfo.isRealName === "true" || __jwtInfo.isRealName === 1;
           return {
             actions: [{ id: "open_browser", label: "打开独立谷歌浏览器" }],
             ...value,
+            ...(!__realName ? { user: `未实名认证（需华为实名后才能调用模型，当前额度 ${value.windows?.length ? "配额池正常但模型被拦截" : "查询正常"}）` } : {}),
             ...(auth.username ? { user: auth.username } : {}),
           };
         } catch (err) {
