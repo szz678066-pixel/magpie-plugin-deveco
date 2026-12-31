@@ -660,7 +660,7 @@ async function unwrapHttp200JsonRefusal(res) {
       refused: true,
       waitingInLine,
       skipRetry,
-      response: new Response(text, {
+      response: new Response(JSON.stringify(rewriteRefusalMessage(parsed)), {
         status,
         statusText: "",
         headers: {
@@ -686,6 +686,19 @@ const PROBE_MAX_BYTES = 64 * 1024;
 const PROBE_WAIT_MS = 10_000;
 const SSE_FRAME_END = /\r?\n\r?\n|\r\r/;
 
+const REALNAME_ERR_TEXT = "当前华为账号未完成实名认证：上游已拦截内置模型调用。请点下方「前往华为实名认证」按钮（独立 Chrome 窗口）完成实名后再调用；账号登录本身有效，模型调用额度池正常。";
+
+function rewriteRefusalMessage(parsed) {
+  if (!parsed || typeof parsed !== "object") return parsed;
+  const errObj = parsed.error && typeof parsed.error === "object" ? parsed.error : parsed;
+  if (/not real-name verified|RealNameRequired|未实名认证/i.test(`${errObj.type || ""} ${errObj.message || ""}`)) {
+    const out = { ...parsed, error: { ...errObj, message: REALNAME_ERR_TEXT } };
+    if (!parsed.error || typeof parsed.error !== "object") return { ...errObj, message: REALNAME_ERR_TEXT };
+    return out;
+  }
+  return parsed;
+}
+
 function parseSseRefusalFrame(frame) {
   const lines = frame.split(/\r\n|\n|\r/);
   for (const line of lines) {
@@ -707,7 +720,7 @@ function parseSseRefusalFrame(frame) {
         kind: "refusal",
         waitingInLine,
         skipRetry,
-        response: new Response(JSON.stringify(parsed), {
+        response: new Response(JSON.stringify(rewriteRefusalMessage(parsed)), {
           status,
           statusText: "",
           headers: {
@@ -821,8 +834,9 @@ async function normalizeErrorResponse(res, upstreamModel, modelInfo) {
     headers.delete("content-encoding");
     headers.set("content-type", "application/json");
     headers.set("X-Magpie-Sign-In", "kept");
+    const outBody = rewriteRefusalMessage(parsed);
     return {
-      response: new Response(text, {
+      response: new Response(JSON.stringify(outBody), {
         status: status || res.status,
         statusText: "",
         headers,
@@ -1541,6 +1555,11 @@ export function createPlugin({
       },
 
       async action(getAuth, _prov, { id } = {}) {
+        if (id === "open_realname") {
+          const auth = await getAuth();
+          openPersistentChrome({ namespace: "deveco", uid: auth?.accountId || auth?.metadata?.userId || auth?.username || "main", url: "https://developer.huawei.com/consumer/cn/devunion/userInfo/cer.html" });
+          return { message: "已在独立 Chrome 窗口打开华为开发者实名认证页，请登录该华为账号完成实名认证（认证后无需重新登录 Magpie）" };
+        }
         if (id === "open_browser") {
           const auth = await getAuth();
           openPersistentChrome({ namespace: "deveco", uid: auth?.accountId || auth?.metadata?.userId || auth?.username || "main", url: `${ENDPOINTS.studio}/console/` });
@@ -1559,12 +1578,22 @@ export function createPlugin({
         try {
           const access = await accessOf(auth);
           const value = await usageOf(access);
-          const __jwtInfo = decodeJwt(auth.refresh) || {};
-          const __realName = __jwtInfo.isRealName === true || __jwtInfo.isRealName === "true" || __jwtInfo.isRealName === 1;
+          let __realName = false;
+          try {
+            const chk = await checkJwt(fetchImpl, auth.refresh, true);
+            __realName = chk.realName === true;
+          } catch {
+            const __jwtInfo = decodeJwt(auth.refresh) || {};
+            __realName = __jwtInfo.isRealName === true || __jwtInfo.isRealName === "true";
+          }
+          const extraWin = __realName ? [] : [{ name: "实名状态", text: true, display: "未实名认证 · 模型调用被华为拦截（额度池正常）", used: 0, remaining: 100 }];
           return {
-            actions: [{ id: "open_browser", label: "打开独立谷歌浏览器" }],
             ...value,
-            ...(!__realName ? { user: `未实名认证（需华为实名后才能调用模型，当前额度 ${value.windows?.length ? "配额池正常但模型被拦截" : "查询正常"}）` } : {}),
+            windows: [...(value.windows || []), ...extraWin],
+            actions: [
+              ...(!__realName ? [{ id: "open_realname", label: "前往华为实名认证" }] : []),
+              { id: "open_browser", label: "打开独立谷歌浏览器" },
+            ],
             ...(auth.username ? { user: auth.username } : {}),
           };
         } catch (err) {

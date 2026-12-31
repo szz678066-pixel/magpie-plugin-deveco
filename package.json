@@ -1,6 +1,6 @@
 {
   "name": "magpie-plugin-deveco",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "华为 DevEco Code：支持OAuth/JWT/读本机登录，动态模型、协议兼容、视觉路由与额度显示",
   "type": "module",
   "main": "./index.mjs",
