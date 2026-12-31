@@ -607,6 +607,12 @@ function resolveRefusalStatus(parsed, httpStatus = 0) {
   if (isWaiting) {
     return { status: 429, waitingInLine: true, skipRetry: true };
   }
+  if (/insufficient_credit|CreditExhausted/i.test(combined)) {
+    return { status: 429, waitingInLine: false, skipRetry: true };
+  }
+  if (/not real-name verified/i.test(combined)) {
+    return { status: 403, waitingInLine: false, skipRetry: true };
+  }
   if (ACCOUNT_BANNED_RE.test(combined)) {
     return { status: 403, waitingInLine: false, skipRetry: true };
   }
